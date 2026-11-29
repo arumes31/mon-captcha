@@ -76,7 +76,7 @@ Text/image CAPTCHAs are miserable for humans and increasingly trivial for bots. 
        alt="Four steps: the widget calls /challenge, which checks the page Origin against the site key; the visitor catches six capture-points; a server-signed single-use token lands in the form; your backend posts it to /siteverify and gets success.">
 </p>
 
-The game runs in the visitor's browser; trust comes from your server. `server/verify.mjs` only
+In the widget flow the game runs in the visitor's browser and trust comes from your server. `server/verify.mjs` only
 issues a challenge to origins registered for the site key, and only signs a token it can check
 again at `/siteverify`. Details in [Integrating it in your site](#integrating-it-in-your-site).
 
