@@ -37,7 +37,7 @@
   <strong>Verification.</strong> With <code>data-verify</code> set, the challenge frame exchanges its
   result for an HMAC-signed token that your backend checks via <code>POST /siteverify</code>.
   Without it the widget still works, but the token is <em>unverifiable</em> and the callback
-  reports <code>verified: false</code>. See <code>docs/INTEGRATION.md</code>.
+  reports <code>verified: false</code>. See <code>server/verify.mjs</code>.
 </div>
 
 <form id="signup" method="POST" action="#">

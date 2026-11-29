@@ -12,7 +12,7 @@
    It renders a checkbox, opens the game in a modal frame when clicked, and on
    success writes the token into a hidden input named "monster-captcha-response"
    inside the surrounding form. Your BACKEND then verifies that token — see
-   docs/INTEGRATION.md. A token that is never verified server-side means nothing.
+   server/verify.mjs (POST /siteverify). A token that is never verified server-side means nothing.
 
    No dependencies, no build step, no globals beyond window.MonsterCaptcha.
    Everything is inline-styled and namespaced so it cannot collide with the
@@ -302,7 +302,7 @@
             if (!msg.verified) {
                 try {
                     console.warn('[monster-captcha] no verification service configured (data-verify): ' +
-                        'this token cannot be checked server-side and proves nothing. See docs/INTEGRATION.md');
+                        'this token cannot be checked server-side and proves nothing. See server/verify.mjs (/siteverify)');
                 } catch (e) {}
             }
             var cb = callbackFor(this.onVerify);
