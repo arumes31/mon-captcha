@@ -25,7 +25,7 @@
    server binds to the sitekey and rejects for anyone else.
 
    The token itself is issued by the verification server (server/verify.mjs), not
-   here: see docs/INTEGRATION.md. Without that server the message still arrives,
+   here. Without that server the message still arrives,
    but it proves nothing — a bot can post the same message itself.
    ============================================================ */
 
