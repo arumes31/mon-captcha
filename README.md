@@ -49,23 +49,6 @@ live panel showing fps, quality tier and capture count.)
 
 ---
 
-## Table of contents
-
-- [Try it](#try-it)
-- [Why](#why)
-- [Features](#features)
-- [Quick start](#quick-start)
-- [Controls](#controls)
-- [Integrating it in your site](#integrating-it-in-your-site)
-- [Project structure](#project-structure)
-- [Performance & compatibility](#performance--compatibility)
-- [Testing & CI](#testing--ci)
-- [Docker](#docker)
-- [Contributing](#contributing)
-- [License](#license)
-
----
-
 ## Why
 
 Text/image CAPTCHAs are miserable for humans and increasingly trivial for bots. This is the opposite bet: an experience only a person would bother finishing, wrapped as a drop-in `<script>` with a token callback. No build step, no server-side rendering, no account — one file loads Three.js from a CDN and the rest is procedural.
@@ -85,6 +68,17 @@ Text/image CAPTCHAs are miserable for humans and increasingly trivial for bots. 
 **⚙️ Adaptive performance, including for devices with no real GPU** — three quality tiers (high/medium/low) driving shadow-map size, pixel ratio, post-processing, and level-of-detail radii, stepped live off a rolling FPS sample. A confirmed software rasterizer (SwiftShader, llvmpipe, Windows' Basic Render Driver) is detected up front — before the renderer is even constructed — so it skips antialiasing, uses cheap shadows, and starts at the low tier immediately instead of suffering through a slow ramp-down.
 
 **🔊 A synthesized audio layer** — every sound (throw whoosh, wobble ticks, success chime, breakout burst, capture pop, splash, alarm chirps, legendary sting, looping waterfall, per-zone ambient music, cave reverb) is generated with the Web Audio API. No audio files shipped.
+
+## How it works
+
+<p align="center">
+  <img src="assets/how-it-works.svg" width="100%"
+       alt="Four steps: the widget calls /challenge, which checks the page Origin against the site key; the visitor catches six capture-points; a server-signed single-use token lands in the form; your backend posts it to /siteverify and gets success.">
+</p>
+
+The game runs in the visitor's browser; trust comes from your server. `server/verify.mjs` only
+issues a challenge to origins registered for the site key, and only signs a token it can check
+again at `/siteverify`. Details in [Integrating it in your site](#integrating-it-in-your-site).
 
 ## Quick start
 
@@ -211,8 +205,9 @@ The limit, stated plainly: `Origin` is a browser guarantee, not a network one �
 client can send whatever it likes. This stops cross-site and copied-key abuse from real
 browsers, which is exactly the guarantee reCAPTCHA/hCaptcha domain restriction gives.
 
-📖 **Full reference: [docs/INTEGRATION.md](docs/INTEGRATION.md)** — all widget attributes, the
-JS API, error codes, the postMessage protocol, and the threat model.
+📖 **Source reference:** the header comments of [`embed/monster-captcha.js`](embed/monster-captcha.js)
+(widget setup) and [`server/verify.mjs`](server/verify.mjs) (endpoints, token format, deployment
+limits) are the in-repo reference.
 
 ### Direct API (self-hosted, no widget)
 
@@ -290,10 +285,10 @@ server/
 ├── verify.mjs             token issuing + /siteverify (node built-ins only)
 └── keygen.mjs             mint domain-restricted site key / secret pairs
 
-docs/INTEGRATION.md        full widget reference + threat model (DocDR)
 assets/
 ├── logo.png              brand mark — README header, favicon, portal emblem
-└── captcha-banner*.svg   README's clickable widget still (light/dark)
+├── captcha-banner*.svg   README's clickable widget still (light/dark)
+└── how-it-works.svg      README's verification-flow diagram
 
 tests/                     Playwright QA harness (dev-only, see tests/README.md)
 .github/workflows/         CI, CodeQL, security, penetration test, GHCR, Pages demo
@@ -338,7 +333,7 @@ Dependabot (`.github/dependabot.yml`) keeps `tests/`'s npm deps, the GitHub Acti
 
 ## Docker
 
-`Dockerfile` builds a minimal `nginx:alpine` image serving the static site — there's no compile step, it just copies `index.html`/`test.html`/`main.js`/`style.css`/`src/` into the image. Published automatically to `ghcr.io/arumes31/mon-captcha` by `docker-ghcr.yml`.
+`Dockerfile` builds a minimal `nginx:alpine` image serving the static site — there's no compile step, it just copies `index.html`/`test.html`/`main.js`/`style.css`/`src/`/`embed/`/`assets/` into the image. Published automatically to `ghcr.io/arumes31/mon-captcha` by `docker-ghcr.yml`.
 
 Two compose files:
 - `docker-compose.yml` — builds locally by default (`docker compose up -d --build`); its `image:` also lets you `docker compose pull` the published tag instead.
