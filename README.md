@@ -194,6 +194,15 @@ MC_CHALLENGE_ORIGINS=https://captcha.yourdomain.com \
 node server/verify.mjs
 ```
 
+Use a distinct randomly generated secret per site key. The server refuses empty,
+short, low-diversity or reused custom credentials rather than enabling verification
+with a predictable key. Existing strong custom secrets can stay in place; rotate
+any rejected secret in the verifier and the customer's backend before rollout.
+The built-in demo key is available only in the explicit loopback demo.
+`MC_VERIFY_PER_MIN` caps verification requests per verifier address independently
+of challenge issuance (default 600 per minute). Set proxy trust only behind an
+ingress that reliably supplies the client address.
+
 **Site keys are domain-restricted.** Before opening the game, the widget calls `/challenge`
 from the customer's own page — the browser stamps that request's `Origin`, and page script
 can't change it. The server checks it against the key's registered origins and returns a

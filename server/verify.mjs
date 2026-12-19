@@ -3,8 +3,7 @@
 
    Zero dependencies (node: built-ins only). Run:
 
-     MC_KEYS='{"demo-site-key":{"secret":"demo-secret","origins":["http://localhost:8090"]}}' \
-     node server/verify.mjs
+     MC_KEYS_FILE=/etc/moncaptcha/keys.json node server/verify.mjs
 
    or, for a throwaway local demo with the built-in public key (binds to
    127.0.0.1 only):
@@ -79,7 +78,12 @@ const TOKEN_TTL_MS = Number(process.env.MC_TTL_MS || 120000);        // 2 minute
 const CHALLENGE_TTL_MS = Number(process.env.MC_CHALLENGE_TTL_MS || 300000); // 5 min to play
 const ISSUE_PER_MIN = Number(process.env.MC_ISSUE_PER_MIN || 20);
 const SITE_PER_MIN = Number(process.env.MC_SITE_PER_MIN || 240);
+const VERIFY_PER_MIN = Number(process.env.MC_VERIFY_PER_MIN || 600);
 const MAX_BODY = 8192;
+if (!Number.isSafeInteger(VERIFY_PER_MIN) || VERIFY_PER_MIN < 1) {
+    console.error('[verify] MC_VERIFY_PER_MIN must be a positive integer');
+    process.exit(1);
+}
 
 /* Win threshold. Must match CONFIG.CAPTURES_REQUIRED in src/config.js — the
    server is the one that decides it (it travels inside the signed challenge),
@@ -113,6 +117,7 @@ const TRUST_PROXY_HOPS = (() => {
    tokens offline. It is only ever used when asked for by name, and then the
    server listens on loopback only. */
 const DEMO = /^(1|true|yes)$/i.test(process.env.MC_DEMO || '');
+const USE_DEMO_KEY = DEMO && !process.env.MC_KEYS && !process.env.MC_KEYS_FILE;
 
 /* Where the CHALLENGE itself is served from. /issue is called by the challenge
    frame, so this — not the customer's site — is what its Origin header carries. */
@@ -141,7 +146,7 @@ const KEYS = (() => {
             }
             return JSON.parse(fs.readFileSync(file, 'utf8'));
         } catch (e) {
-            console.error(`[verify] cannot read MC_KEYS_FILE=${file}: ${e.message}`);
+            console.error(`[verify] cannot load MC_KEYS_FILE=${file} (unreadable or invalid JSON)`);
             process.exit(1);
         }
     }
@@ -155,11 +160,28 @@ const KEYS = (() => {
     return { 'demo-site-key': { secret: 'demo-secret', origins: ['http://localhost:8090'] } };
 })();
 
+if (!KEYS || typeof KEYS !== 'object' || Array.isArray(KEYS) || Object.keys(KEYS).length === 0) {
+    console.error('[verify] at least one valid site key must be configured');
+    process.exit(1);
+}
+const configuredSecrets = new Set();
 for (const [k, cfg] of Object.entries(KEYS)) {
     if (!cfg || typeof cfg.secret !== 'string' || !Array.isArray(cfg.origins)) {
         console.error(`[verify] site key "${k}" is malformed: expected { secret, origins: [] }`);
         process.exit(1);
     }
+    // A minimum length and a low-diversity check reject obvious placeholders.
+    // They cannot prove that an operator-supplied secret was generated randomly.
+    if (!USE_DEMO_KEY && (cfg.secret.length < 32 || cfg.secret !== cfg.secret.trim()
+        || /[\x00-\x1f\x7f]/.test(cfg.secret) || new Set(cfg.secret).size < 12)) {
+        console.error(`[verify] site key "${k}" needs a strong secret; use server/keygen.mjs`);
+        process.exit(1);
+    }
+    if (configuredSecrets.has(cfg.secret)) {
+        console.error(`[verify] site key "${k}" reuses a secret from another site key`);
+        process.exit(1);
+    }
+    configuredSecrets.add(cfg.secret);
     if (cfg.required != null && !(Number.isInteger(cfg.required) && cfg.required > 0)) {
         console.error(`[verify] site key "${k}" has a bad "required": expected a positive integer`);
         process.exit(1);
@@ -227,12 +249,14 @@ const used = new Map();   // 'c:'|'t:' + nonce -> expiry ms
 /* ---- crude issuance limiters ---- */
 const buckets = new Map();     // ip -> { n, resetAt }
 const siteBuckets = new Map(); // sitekey -> { n, resetAt }
+const verifyBuckets = new Map(); // verifier address -> { n, resetAt }
 
 setInterval(() => {
     const now = Date.now();
     for (const [k, exp] of used) if (exp <= now) used.delete(k);
     for (const [k, b] of buckets) if (b.resetAt <= now) buckets.delete(k);
     for (const [k, b] of siteBuckets) if (b.resetAt <= now) siteBuckets.delete(k);
+    for (const [k, b] of verifyBuckets) if (b.resetAt <= now) verifyBuckets.delete(k);
 }, 30000).unref();
 
 function bump(map, key, limit) {
@@ -474,6 +498,9 @@ async function handle(req, res) {
     /* ------------- /siteverify : relying party backend -> yes/no ------------- */
     if (url.pathname === '/siteverify') {
         if (req.method !== 'POST') return send(res, 405, { error: 'method-not-allowed' });
+        if (!bump(verifyBuckets, clientIp(req), VERIFY_PER_MIN)) {
+            return send(res, 429, { success: false, 'error-codes': ['rate-limited'] });
+        }
         let body;
         try { body = await readBody(req); } catch (e) { return send(res, ...bodyErr(e)); }
 
@@ -568,9 +595,9 @@ function clientIp(req) {
 }
 
 // The demo key's secret is public, so a demo server is never reachable off-box.
-const HOST = DEMO && !process.env.MC_KEYS && !process.env.MC_KEYS_FILE ? '127.0.0.1' : undefined;
+const HOST = USE_DEMO_KEY ? '127.0.0.1' : undefined;
 
 server.listen(PORT, HOST, () => {
-    console.log(`[verify] listening on ${HOST || ''}:${PORT}`);
+    console.log(`[verify] listening on ${HOST || ''}:${server.address().port}`);
     console.log(`[verify] site keys: ${Object.keys(KEYS).join(', ')}`);
 });
