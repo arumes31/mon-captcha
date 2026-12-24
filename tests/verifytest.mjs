@@ -23,12 +23,14 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 
 const VERIFY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'server', 'verify.mjs');
 const CHALLENGE = 'http://localhost:8080';
 const SITE = 'http://127.0.0.1:8090';
-const KEYS = JSON.stringify({ 'test-key': { secret: 'test-secret', origins: [SITE] } });
+const TEST_SECRET = randomBytes(32).toString('base64url');
+const KEYS = JSON.stringify({ 'test-key': { secret: TEST_SECRET, origins: [SITE] } });
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail) => {
@@ -37,27 +39,28 @@ const ok = (name, cond, detail) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let nextPort = 18190;
-
-/* Start verify.mjs with a clean MC_* environment plus `env`. Resolves once it
-   logs "listening" (or exits), with its output so far. */
+/* Use an OS-assigned test port, then wait for the real listening event. */
 function start(env) {
-    const port = nextPort++;
     const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('MC_')));
     const child = spawn(process.execPath, [VERIFY], {
-        env: Object.assign(base, { MC_PORT: String(port), MC_CHALLENGE_ORIGINS: CHALLENGE }, env),
+        env: Object.assign(base, { MC_PORT: '0', MC_CHALLENGE_ORIGINS: CHALLENGE }, env),
         stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
-    return new Promise((resolve) => {
-        const done = (exitCode) => resolve({ child, port, out, exitCode, url: `http://127.0.0.1:${port}` });
-        const timer = setTimeout(() => done(null), 5000);
+    return new Promise((resolve, reject) => {
+        const done = (exitCode, port) => resolve({ child, port, out, exitCode, url: port ? `http://127.0.0.1:${port}` : null });
+        const timer = setTimeout(() => {
+            child.kill();
+            reject(new Error('verification test server did not start'));
+        }, 15000);
         const onData = (d) => {
             out += d;
-            if (/listening/.test(out)) { clearTimeout(timer); done(null); }
+            const port = /^\[verify\] listening on [^:]*:(\d+)$/m.exec(out)?.[1];
+            if (port) { clearTimeout(timer); done(null, Number(port)); }
         };
         child.stdout.on('data', onData);
         child.stderr.on('data', onData);
+        child.on('error', (err) => { clearTimeout(timer); reject(err); });
         child.on('exit', (code) => { clearTimeout(timer); done(code); });
     });
 }
@@ -81,6 +84,45 @@ console.log('VERIFYTEST_BEGIN');
     ok('refuses to start with no keys configured', s.exitCode === 1,
         'exit=' + s.exitCode + ' ' + s.out.split('\n')[0]);
     if (s.exitCode == null) s.child.kill();
+}
+
+// ---- configured keys cannot use demo, weak or duplicate secrets ----
+for (const [label, env] of [
+    ['empty site list', { MC_KEYS: '{}' }],
+    ['explicit demo credential', { MC_DEMO: '1', MC_KEYS: JSON.stringify({ sample: { secret: 'demo-secret', origins: [SITE] } }) }],
+    ['low-diversity credential', { MC_KEYS: JSON.stringify({ sample: { secret: 'a'.repeat(64), origins: [SITE] } }) }],
+    ['reused site credential', { MC_KEYS: JSON.stringify({
+        one: { secret: TEST_SECRET, origins: [SITE] },
+        two: { secret: TEST_SECRET, origins: [SITE] },
+    }) }],
+    ['invalid verifier quota', { MC_KEYS: KEYS, MC_VERIFY_PER_MIN: '0' }],
+]) {
+    const s = await start(env);
+    ok(`refuses ${label} at startup`, s.exitCode === 1 && !s.out.includes(TEST_SECRET));
+    if (s.exitCode == null) s.child.kill();
+}
+
+// Config parse failures must not echo any contents into CI or service logs.
+{
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-invalid-keys-'));
+    const f = path.join(dir, 'keys.json');
+    fs.writeFileSync(f, 'malformed:' + TEST_SECRET, { mode: 0o600 });
+    const s = await start({ MC_KEYS_FILE: f });
+    ok('invalid keys file does not log its contents',
+        s.exitCode === 1 && !s.out.includes(TEST_SECRET) && /invalid JSON/.test(s.out));
+    if (s.exitCode == null) s.child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ---- verification quota is separate from challenge issuance ----
+{
+    const s = await start({ MC_KEYS: KEYS, MC_VERIFY_PER_MIN: '1' });
+    const first = await post(`${s.url}/siteverify`, {});
+    const next = await post(`${s.url}/siteverify`, {});
+    ok('verifier refuses requests above its configured quota',
+        first.status === 200 && next.status === 429 && next.data.success === false);
+    ok('verification quota leaves challenge issuance independent', (await challenge(s)).status === 200);
+    s.child.kill();
 }
 
 // ---- MC_DEMO=1: allowed, but loopback only ----
@@ -108,9 +150,9 @@ console.log('VERIFYTEST_BEGIN');
     await sleep(1600);
     const late = await issue(s, c.data.challenge);
     ok('the same challenge redeems after the floor', late.status === 200 && typeof late.data.token === 'string',
-        JSON.stringify(late.data).slice(0, 80));
+        'status=' + late.status);
 
-    const v = await post(`${s.url}/siteverify`, { secret: 'test-secret', response: late.data.token });
+    const v = await post(`${s.url}/siteverify`, { secret: TEST_SECRET, response: late.data.token });
     ok('siteverify reports the server-measured solve time', v.data.success === true && v.data.solve_ms >= 1500,
         'solve_ms=' + v.data.solve_ms);
     s.child.kill();
@@ -154,7 +196,7 @@ console.log('VERIFYTEST_BEGIN');
 {
     const s = await start({ MC_KEYS: KEYS, MC_MIN_SOLVE_MS: '0' });
     const c = await challenge(s);
-    const v = await post(`${s.url}/siteverify`, { secret: 'test-secret', response: c.data.challenge });
+    const v = await post(`${s.url}/siteverify`, { secret: TEST_SECRET, response: c.data.challenge });
     ok('siteverify rejects an authentic /challenge blob', v.data.success === false
         && v.data['error-codes']?.[0] === 'invalid-input-response', JSON.stringify(v.data));
 
@@ -162,8 +204,8 @@ console.log('VERIFYTEST_BEGIN');
     // still goes through /issue, and its token still verifies exactly once.
     const t = await issue(s, c.data.challenge);
     ok('the rejected challenge is still redeemable', t.status === 200, 'status=' + t.status);
-    const v1 = await post(`${s.url}/siteverify`, { secret: 'test-secret', response: t.data.token });
-    const v2 = await post(`${s.url}/siteverify`, { secret: 'test-secret', response: t.data.token });
+    const v1 = await post(`${s.url}/siteverify`, { secret: TEST_SECRET, response: t.data.token });
+    const v2 = await post(`${s.url}/siteverify`, { secret: TEST_SECRET, response: t.data.token });
     ok('the issued token verifies once', v1.data.success === true && v2.data.success === false,
         JSON.stringify([v1.data.success, v2.data['error-codes']]));
     s.child.kill();
