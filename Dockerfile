@@ -7,7 +7,8 @@ FROM nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e72
 
 ARG RUNTIME_APK_REFRESH=manual
 RUN printf 'Runtime package refresh: %s\n' "$RUNTIME_APK_REFRESH" \
-    && apk upgrade --no-cache
+    && apk upgrade --no-cache \
+    && apk add --no-cache --upgrade 'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'
 
 COPY index.html /usr/share/nginx/html/index.html
 COPY test.html /usr/share/nginx/html/test.html
