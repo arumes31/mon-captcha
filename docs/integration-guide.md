@@ -327,11 +327,8 @@ Eleven workflows run in `.github/workflows/`:
 | `dependency-review.yml` | Flags vulnerable/incompatible new dependencies on PRs |
 | `docker-ghcr.yml` | Builds a multi-arch (amd64/arm64) image and pushes it to GHCR on pushes to `main`/version tags |
 | `gitleaks.yml` | Scans commits and pull requests for leaked secrets |
-| `gito-code-review.yml` | Automated pull request code reviews powered by Gito |
-| `openrabbit-reviewer.yml` | Automated pull request code reviews powered by OpenRabbit |
 | `pages.yml` | Publishes the playable demo linked from [Try it](#try-it) to GitHub Pages on pushes to `main` |
 | `security.yml` | Daily security analysis, vulnerability and dependency scanning |
-| `strix-penetration-test.yml` | Automated penetration testing on pull requests and workflow dispatch |
 
 `pages.yml` copies the same static files the Dockerfile serves, minus `embed/` and the portal —
 both need a server Pages can't run, so publishing them would only ship a demo that fails on
