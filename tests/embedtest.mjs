@@ -18,7 +18,8 @@
    Requires: the challenge container on :8080 and a FRESHLY STARTED
    `node server/verify.mjs` on :8091, keyed for this host:
 
-     MC_KEYS='{"demo-site-key":{"secret":"demo-secret","origins":["http://127.0.0.1:8090"]}}' \
+     export MC_TEST_SECRET="$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")"
+     MC_KEYS="$(node -p 'JSON.stringify({ "demo-site-key": { secret: process.env.MC_TEST_SECRET, origins: ["http://127.0.0.1:8090"] } })')" \
      MC_CHALLENGE_ORIGINS='http://localhost:8080' MC_MIN_SOLVE_MS=0 node server/verify.mjs
 
    MC_MIN_SOLVE_MS=0 because the direct /issue checks below redeem a challenge
@@ -34,6 +35,8 @@ import http from 'node:http';
 
 const CHALLENGE = process.env.CAPTCHA_BASE_URL || 'http://localhost:8080';
 const VERIFY = process.env.MC_VERIFY_URL || 'http://localhost:8091';
+const TEST_SECRET = process.env.MC_TEST_SECRET;
+if (!TEST_SECRET) throw new Error('configure MC_TEST_SECRET to match the local verification test server');
 const HOST_PORT = Number(process.env.MC_HOST_PORT || 8090);
 const HOST = `http://127.0.0.1:${HOST_PORT}`;
 
@@ -168,16 +171,16 @@ ok('checkbox shows verified', await page.evaluate(() =>
 // ---- server-side verification ----
 const token = result && result.token;
 if (token) {
-    const v1 = await post(`${VERIFY}/siteverify`, { secret: 'demo-secret', response: token });
+    const v1 = await post(`${VERIFY}/siteverify`, { secret: TEST_SECRET, response: token });
     ok('siteverify accepts the token', v1.success === true, JSON.stringify(v1).slice(0, 120));
     ok('siteverify reports the embedding host', v1.hostname === '127.0.0.1', 'hostname=' + v1.hostname);
 
-    const v2 = await post(`${VERIFY}/siteverify`, { secret: 'demo-secret', response: token });
+    const v2 = await post(`${VERIFY}/siteverify`, { secret: TEST_SECRET, response: token });
     ok('token is single-use (replay rejected)', v2.success === false &&
         (v2['error-codes'] || []).includes('timeout-or-duplicate'), JSON.stringify(v2).slice(0, 120));
 
     const bad = token.slice(0, -4) + 'AAAA';
-    const v3 = await post(`${VERIFY}/siteverify`, { secret: 'demo-secret', response: bad });
+    const v3 = await post(`${VERIFY}/siteverify`, { secret: TEST_SECRET, response: bad });
     ok('altered signature rejected', v3.success === false, JSON.stringify(v3).slice(0, 100));
 
     const v4 = await post(`${VERIFY}/siteverify`, { secret: 'wrong-secret', response: token });
@@ -236,7 +239,7 @@ const v10 = await issue(CHALLENGE, {
 const v10ok = typeof v10.token === 'string';
 let vr = {};
 if (v10ok) {
-    vr = await post(`${VERIFY}/siteverify`, { secret: 'demo-secret', response: v10.token });
+    vr = await post(`${VERIFY}/siteverify`, { secret: TEST_SECRET, response: v10.token });
 }
 ok('body-supplied origin cannot override the signed one', v10ok && vr.hostname === '127.0.0.1',
     'token bound to ' + vr.hostname);
@@ -273,7 +276,7 @@ const c4 = await challengeFor(HOST, 'demo-site-key');
 const v13 = await issue(CHALLENGE, { sitekey: 'demo-site-key', points: 9999, challenge: c4.challenge });
 let vr13 = {};
 if (typeof v13.token === 'string') {
-    vr13 = await post(`${VERIFY}/siteverify`, { secret: 'demo-secret', response: v13.token });
+    vr13 = await post(`${VERIFY}/siteverify`, { secret: TEST_SECRET, response: v13.token });
 }
 /* Honest scope, asserted so nobody later mistakes it: `points` is still the
    client's own count, so an over-claim IS accepted and echoed. What must hold is
